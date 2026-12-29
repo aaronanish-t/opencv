@@ -3488,6 +3488,41 @@ TEST_P(Layer_Test_Resize, antialias_downscale_uses_given_scales)
     normAssert(out.reshape(1, std::vector<int>{outH, outW}), ref);
 }
 
+// With exclude_outside the weights outside the image are zero and the rest are rescaled to sum to 1.
+TEST_P(Layer_Test_Resize, antialias_exclude_outside)
+{
+    int backendId = get<0>(GetParam());
+    int targetId = get<1>(GetParam());
+    if (backendId != DNN_BACKEND_OPENCV)
+        throw SkipTestException("Resize2 layer is implemented for the OpenCV backend only");
+
+    float data[] = {0.f, 100.f, 200.f, 100.f};
+    Mat inp(1, 4, CV_32F, data);
+
+    LayerParams lp;
+    lp.type = "Resize2";
+    lp.name = "testLayer";
+    lp.set("zoom_factor_y", 1.0);
+    lp.set("zoom_factor_x", 0.5);
+    lp.set("interpolation", "opencv_linear");
+    lp.set("coordinate_transformation_mode", "half_pixel");
+    lp.set("antialias", 1);
+    lp.set("exclude_outside", true);
+
+    Net net;
+    net.addLayerToPrev(lp.name, lp.type, lp);
+    net.setInput(blobFromImage(inp));
+    net.setPreferableBackend(backendId);
+    net.setPreferableTarget(targetId);
+    Mat out = net.forward();
+
+    ASSERT_EQ(1, out.size[2]);
+    ASSERT_EQ(2, out.size[3]);
+
+    EXPECT_NEAR(500.f / 7, out.ptr<float>()[0], 1e-3);
+    EXPECT_NEAR(1000.f / 7, out.ptr<float>()[1], 1e-3);
+}
+
 // align_corners lines up the corners of the input and the output, so its step is
 // (in - 1) / (out - 1) with the integer output length, not (in - 1) / (in * scale - 1).
 TEST_P(Layer_Test_Resize, align_corners_downscale)

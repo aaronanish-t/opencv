@@ -773,7 +773,7 @@ static inline float aaCubic(float x, float a)
 }
 
 // Per-output filter taps for one axis. After clamping out-of-bound samples to
-// the edge (exclude_outside == false), the contributing indices are contiguous,
+// the edge, or dropping them (exclude_outside), the contributing indices are contiguous,
 // so each output stores a start index 'lo', a 'cnt' and an offset into 'w'.
 struct AAWeights
 {
@@ -782,7 +782,8 @@ struct AAWeights
 };
 
 static void buildAAWeights(AAWeights& p, int inS, int outS, float xscale,
-                           bool cubic, float cubicA, ResizeCoord coordMode, bool cropAndResize)
+                           bool cubic, float cubicA, bool excludeOutside,
+                           ResizeCoord coordMode, bool cropAndResize)
 {
     const float scaleC = 1.f / xscale;                  // input/output direction
     const float radius = cubic ? 2.f : 1.f;
@@ -804,6 +805,8 @@ static void buildAAWeights(AAWeights& p, int inS, int outS, float xscale,
         float tot = 0.f;
         for (int x = xmin; x <= xmax; x++)
         {
+            if (excludeOutside && (x < 0 || x >= inS))
+                continue;
             const float wt = cubic ? aaCubic((x - center)*inv, cubicA)
                                    : aaTriangle((x - center)*inv);
             const int idx = std::min(std::max(x, 0), inS - 1);
@@ -819,7 +822,8 @@ static void buildAAWeights(AAWeights& p, int inS, int outS, float xscale,
 template<typename T>
 void resizeAntialias(const Mat& inp, Mat& out,
                      float xscaleH, float xscaleW,
-                     bool cubic, float cubicA, ResizeCoord coordMode, bool cropAndResize)
+                     bool cubic, float cubicA, bool excludeOutside,
+                     ResizeCoord coordMode, bool cropAndResize)
 {
     CV_Assert(inp.dims == 4 && out.dims == 4 && inp.isContinuous() && out.isContinuous());
     const int N = inp.size[0], C = inp.size[1];
@@ -827,8 +831,8 @@ void resizeAntialias(const Mat& inp, Mat& out,
     const int outH = out.size[2], outW = out.size[3];
 
     AAWeights px, py;
-    buildAAWeights(px, inW, outW, xscaleW, cubic, cubicA, coordMode, cropAndResize);
-    buildAAWeights(py, inH, outH, xscaleH, cubic, cubicA, coordMode, cropAndResize);
+    buildAAWeights(px, inW, outW, xscaleW, cubic, cubicA, excludeOutside, coordMode, cropAndResize);
+    buildAAWeights(py, inH, outH, xscaleH, cubic, cubicA, excludeOutside, coordMode, cropAndResize);
 
     const int planes = N * C;
     parallel_for_(Range(0, planes), [&](const Range& r) {
@@ -1299,11 +1303,11 @@ public:
             const float xsH = onnxScaleH > 0.f ? onnxScaleH : float(outShape[2]) / inpShape[2];
             const float xsW = onnxScaleW > 0.f ? onnxScaleW : float(outShape[3]) / inpShape[3];
             switch (depth) {
-            case CV_8S:  resizeAntialias<int8_t>(inp, out, xsH, xsW, cubic, cubicCoeffA, coordTransModeE, cropAndResize); break;
-            case CV_8U:  resizeAntialias<uint8_t>(inp, out, xsH, xsW, cubic, cubicCoeffA, coordTransModeE, cropAndResize); break;
-            case CV_16F: resizeAntialias<hfloat>(inp, out, xsH, xsW, cubic, cubicCoeffA, coordTransModeE, cropAndResize); break;
-            case CV_16BF: resizeAntialias<bfloat>(inp, out, xsH, xsW, cubic, cubicCoeffA, coordTransModeE, cropAndResize); break;
-            case CV_32F: resizeAntialias<float>(inp, out, xsH, xsW, cubic, cubicCoeffA, coordTransModeE, cropAndResize); break;
+            case CV_8S:  resizeAntialias<int8_t>(inp, out, xsH, xsW, cubic, cubicCoeffA, excludeOutside, coordTransModeE, cropAndResize); break;
+            case CV_8U:  resizeAntialias<uint8_t>(inp, out, xsH, xsW, cubic, cubicCoeffA, excludeOutside, coordTransModeE, cropAndResize); break;
+            case CV_16F: resizeAntialias<hfloat>(inp, out, xsH, xsW, cubic, cubicCoeffA, excludeOutside, coordTransModeE, cropAndResize); break;
+            case CV_16BF: resizeAntialias<bfloat>(inp, out, xsH, xsW, cubic, cubicCoeffA, excludeOutside, coordTransModeE, cropAndResize); break;
+            case CV_32F: resizeAntialias<float>(inp, out, xsH, xsW, cubic, cubicCoeffA, excludeOutside, coordTransModeE, cropAndResize); break;
             default: CV_Error(Error::StsUnsupportedFormat, "Unsupported depth");
             }
         }
